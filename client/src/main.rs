@@ -20,6 +20,7 @@ USO:
   ampero set MOD PARAM VALOR           altera parâmetro no buffer de edição (ex.: set AMP 0 20)
   ampero decode-log LOG [--json ARQ]   decodifica presets de um log do proxy winmm (offline)
   ampero switch MOD on|off             liga/desliga um bloco no buffer de edição
+  ampero algo MOD CODIGO|NOME          troca o algoritmo de um bloco no buffer de edição
   ampero volume N                      volume do patch (0-99) no buffer de edição
   ampero tempo BPM                     tempo do patch (40-250) no buffer de edição
   ampero save P02-2 [NOME]             grava o buffer de edição no slot (use --bank)
@@ -274,6 +275,80 @@ fn main() -> Result<()> {
             let mut dev = Device::open(&a.port)?;
             dev.send(&protocol::block_switch(k, on))?;
             println!("{} {}", MODULES[k], if on { "ON" } else { "off" });
+        }
+        "algo" => {
+            let [module, which] = a.pos.as_slice() else {
+                bail!("uso: ampero algo MOD CODIGO|NOME")
+            };
+            let k = module_index(module)?;
+            let code: u16 = match which.parse() {
+                Ok(c) => c,
+                Err(_) => {
+                    ampero::params::find_by_name(MODULES[k], which)
+                        .with_context(|| {
+                            format!("algoritmo desconhecido em {}: {which}", MODULES[k])
+                        })?
+                        .0
+                }
+            };
+            let name = ampero::params::algorithm(MODULES[k], code)
+                .with_context(|| format!("código {code} não existe em {}", MODULES[k]))?
+                .name
+                .clone();
+            let mut dev = Device::open(&a.port)?;
+            let cur = dev.read_edit_buffer()?;
+            // Ampero One (firmware V3.1): trocar o efeito de um bloco pela USB trava o aparelho
+            // (audio.c:2944) se um quick knob aponta para o bloco. Então os knobs vão para outro
+            // bloco, o efeito muda e eles voltam para o bloco (parâmetro 0, como faz o aparelho).
+            let one = protocol::model() == protocol::Model::One;
+            if one && cur.exp.iter().any(|e| e.target.module == Some(MODULES[k])) {
+                bail!(
+                    "uma atribuição do pedal de expressão aponta para {}: trocar o efeito pelo computador não foi testado no Ampero One; troque no aparelho",
+                    MODULES[k]
+                );
+            }
+            let knobs: Vec<u8> = if one {
+                cur.quick_knobs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.module == Some(MODULES[k]))
+                    .map(|(i, _)| i as u8)
+                    .collect()
+            } else {
+                vec![]
+            };
+            let park = if k == 7 { 8 } else { 7 }; // DLY, ou RVB quando o alvo é o DLY
+            let pause = || std::thread::sleep(std::time::Duration::from_millis(150));
+            for &q in &knobs {
+                dev.send(&protocol::quick_knob(q, park, 0, 0))?;
+                pause();
+            }
+            dev.send(&protocol::set_algorithm(k as u8 + 1, code))?;
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            for &q in &knobs {
+                dev.send(&protocol::quick_knob(q, k, code, 0))?;
+                pause();
+            }
+            let after = dev.read_edit_buffer()?;
+            if after.blocks[k].algorithm != code {
+                bail!(
+                    "o aparelho não aplicou a troca ({} ainda é {})",
+                    MODULES[k],
+                    after.blocks[k].algorithm
+                );
+            }
+            println!(
+                "{} -> [{code}] {name}{}",
+                MODULES[k],
+                if knobs.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " (quick knobs {:?} reapontados para o parâmetro 0)",
+                        knobs.iter().map(|q| q + 1).collect::<Vec<_>>()
+                    )
+                }
+            );
         }
         "volume" => {
             let v: u16 = a.pos.first().context("uso: ampero volume N")?.parse()?;

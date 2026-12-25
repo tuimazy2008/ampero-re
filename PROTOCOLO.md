@@ -47,8 +47,10 @@ Medido em 2026-12-25 num Ampero One com firmware V3.1 (USB `84ef:001f`, porta MI
   efeito carregado no bloco e ignora `AH AL`.
 - **Trava ao trocar efeito:** `12 10 SS 00 01 AH AL` faz o One mostrar "Record the error and
   restart" (`audio.c` linha 2944) quando um quick knob aponta para o bloco `SS`; é preciso
-  desligar e ligar. Sem knob no bloco, a troca funciona; com os knobs movidos antes para outro
-  bloco, também.
+  desligar e ligar. Sem knob no bloco, a troca funciona. `ampero algo` contorna: move esses
+  knobs para o DLY (ou RVB, se o alvo for o DLY), troca o efeito e aponta os knobs de volta
+  (parâmetro 0, como o aparelho faz). Se um pedal de expressão aponta para o bloco, recusa
+  (não testado).
 - O Ampero Editor 1.6.0 troca efeitos com `12 20 SS 00 01 AH AL`, que o One ignora.
 
 ## Comandos observados (sincronização inicial)

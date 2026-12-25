@@ -273,6 +273,25 @@ pub fn preset_name(bank: u8, slot: u8, name: &str) -> Vec<u8> {
 /// Ampero One: assigns quick knob `knob` (0-2) to setting `para` of block `storage_index` (0 = FX1 … 8 = RVB).
 /// Same format as the pedal's own notification `12 00 02 0K 00 BB AH AL PP`; the firmware always takes the
 /// block's *currently loaded* effect, whatever `alg` says (FUN_000222f4 overwrites the decoded code).
+/// Ampero One: aponta o quick knob `knob` (0..=2) para o parâmetro `para` do bloco
+/// `storage_index`. O firmware sempre usa o efeito carregado no bloco e ignora `alg`.
+pub fn quick_knob(knob: u8, storage_index: usize, alg: u16, para: u8) -> Vec<u8> {
+    let [ah, al] = split14(alg);
+    frame(
+        OP_WRITE,
+        &[
+            0x00,
+            0x02,
+            0x02 + knob.min(2),
+            0x00,
+            storage_index as u8 + 3,
+            ah,
+            al,
+            para,
+        ],
+    )
+}
+
 /// Seleção de preset: CC0 (banco) + Program Change no canal 6.
 pub fn select_preset(bank: u8, slot: u8) -> [Vec<u8>; 2] {
     [
