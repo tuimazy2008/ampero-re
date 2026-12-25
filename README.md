@@ -1,5 +1,13 @@
 # ampero-re
 
+> **Fork maintained by [@tuimazy2008](https://github.com/tuimazy2008)** with Ampero One support.
+> The original [macedo/ampero-re](https://github.com/macedo/ampero-re) by Rafael Macedo was
+> archived in October 2026. This fork adds: automatic Ampero / Ampero One detection, new CLI
+> commands (`switch`, `algo`, `volume`, `tempo`, `save`, `algos`, `params`, `raw`), a workaround
+> for an Ampero One firmware crash, and a port-matching fix. It is used by
+> [ampero-one-mcp](https://github.com/tuimazy2008/ampero-one-mcp). Release downloads below
+> still point to the original project's builds (no Ampero One support).
+
 Engenharia reversa do protocolo USB-MIDI do **Hotone Ampero** e um editor multiplataforma mais rápido que o oficial.
 
 Também funciona com o **Ampero One** (detectado automaticamente; diferenças em [PROTOCOLO.md](PROTOCOLO.md#ampero-one)).
