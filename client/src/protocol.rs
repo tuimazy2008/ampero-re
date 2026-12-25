@@ -3,8 +3,72 @@
 //! ```text
 //! F0 21 25 7F 4D 50 2D 64 | OP | G1 G2 | CMD | ARGS... | DATA... | [CK_hi CK_lo] | F7
 //! ```
+//!
+//! O Ampero One usa o mesmo formato, só que o cabeçalho termina em `50` ("MP-P") em vez de
+//! `64` ("MP-d"). O modelo em uso fica num estado global (`set_model`), escolhido ao abrir o
+//! aparelho (`Device::open`), e `frame` usa o cabeçalho dele.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Cabeçalho do Ampero original ("MP-d").
 pub const HEADER: [u8; 8] = [0xF0, 0x21, 0x25, 0x7F, 0x4D, 0x50, 0x2D, 0x64];
+/// Cabeçalho do Ampero One ("MP-P").
+pub const HEADER_ONE: [u8; 8] = [0xF0, 0x21, 0x25, 0x7F, 0x4D, 0x50, 0x2D, 0x50];
+
+/// Modelo do aparelho; muda só o último byte do cabeçalho SysEx.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Model {
+    Ampero,
+    One,
+}
+
+static MODEL_ONE: AtomicBool = AtomicBool::new(false);
+static MODEL_FORCED: AtomicBool = AtomicBool::new(false);
+
+impl Model {
+    pub fn header(self) -> [u8; 8] {
+        match self {
+            Model::Ampero => HEADER,
+            Model::One => HEADER_ONE,
+        }
+    }
+
+    /// `ampero`/`classic` ou `one` (para `--model`).
+    pub fn parse(s: &str) -> Option<Model> {
+        match s.to_lowercase().as_str() {
+            "ampero" | "classic" | "original" => Some(Model::Ampero),
+            "one" | "ampero-one" => Some(Model::One),
+            _ => None,
+        }
+    }
+}
+
+/// Modelo usado por `frame` daqui em diante.
+pub fn set_model(m: Model) {
+    MODEL_ONE.store(m == Model::One, Ordering::Relaxed);
+}
+
+pub fn model() -> Model {
+    if MODEL_ONE.load(Ordering::Relaxed) {
+        Model::One
+    } else {
+        Model::Ampero
+    }
+}
+
+/// Fixa o modelo (opção `--model`): `Device::open` deixa de detectar.
+pub fn force_model(m: Model) {
+    set_model(m);
+    MODEL_FORCED.store(true, Ordering::Relaxed);
+}
+
+pub fn model_forced() -> bool {
+    MODEL_FORCED.load(Ordering::Relaxed)
+}
+
+pub fn header() -> [u8; 8] {
+    model().header()
+}
 pub const OP_READ: u8 = 0x11;
 pub const OP_WRITE: u8 = 0x12;
 
@@ -16,15 +80,18 @@ pub const CHUNK_DATA_START: usize = 17;
 
 pub fn frame(op: u8, body: &[u8]) -> Vec<u8> {
     let mut f = Vec::with_capacity(HEADER.len() + 2 + body.len());
-    f.extend_from_slice(&HEADER);
+    f.extend_from_slice(&header());
     f.push(op);
     f.extend_from_slice(body);
     f.push(0xF7);
     f
 }
 
+/// Frame SysEx do Ampero ou do Ampero One (aceita os dois cabeçalhos).
 pub fn is_ampero_sysex(msg: &[u8]) -> bool {
-    msg.len() > HEADER.len() + 1 && msg.starts_with(&HEADER) && msg.last() == Some(&0xF7)
+    msg.len() > HEADER.len() + 1
+        && (msg.starts_with(&HEADER) || msg.starts_with(&HEADER_ONE))
+        && msg.last() == Some(&0xF7)
 }
 
 /// `[G1, G2, CMD]` de uma resposta (`msg[9..12]`).
@@ -203,6 +270,9 @@ pub fn preset_name(bank: u8, slot: u8, name: &str) -> Vec<u8> {
     frame(OP_WRITE, &body)
 }
 
+/// Ampero One: assigns quick knob `knob` (0-2) to setting `para` of block `storage_index` (0 = FX1 … 8 = RVB).
+/// Same format as the pedal's own notification `12 00 02 0K 00 BB AH AL PP`; the firmware always takes the
+/// block's *currently loaded* effect, whatever `alg` says (FUN_000222f4 overwrites the decoded code).
 /// Seleção de preset: CC0 (banco) + Program Change no canal 6.
 pub fn select_preset(bank: u8, slot: u8) -> [Vec<u8>; 2] {
     [
@@ -270,6 +340,30 @@ pub fn patch_tempo(bpm: u16) -> [Vec<u8>; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cabecalho_dos_dois_modelos() {
+        assert_eq!(&Model::Ampero.header()[4..], b"MP-d");
+        assert_eq!(&Model::One.header()[4..], b"MP-P");
+        for m in [Model::Ampero, Model::One] {
+            let mut f = m.header().to_vec();
+            f.extend_from_slice(&[0x12, 0x00, 0x02, 0x12, 0xF7]);
+            assert!(is_ampero_sysex(&f));
+            assert_eq!(command(&f), Some([0x00, 0x02, 0x12]));
+        }
+        let mut outro = HEADER.to_vec();
+        outro[7] = 0x41;
+        outro.extend_from_slice(&[0x12, 0x00, 0x02, 0x12, 0xF7]);
+        assert!(!is_ampero_sysex(&outro));
+    }
+
+    #[test]
+    fn nome_do_modelo() {
+        assert_eq!(Model::parse("one"), Some(Model::One));
+        assert_eq!(Model::parse("Ampero"), Some(Model::Ampero));
+        assert_eq!(Model::parse("classic"), Some(Model::Ampero));
+        assert_eq!(Model::parse("stomp"), None);
+    }
 
     fn hex(s: &str) -> Vec<u8> {
         s.split_whitespace()

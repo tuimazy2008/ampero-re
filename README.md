@@ -2,6 +2,8 @@
 
 Engenharia reversa do protocolo USB-MIDI do **Hotone Ampero** e um editor multiplataforma mais rápido que o oficial.
 
+Também funciona com o **Ampero One** (detectado automaticamente; diferenças em [PROTOCOLO.md](PROTOCOLO.md#ampero-one)).
+
 Baixe a versão mais recente em [Releases](https://github.com/macedo/ampero-re/releases) (Windows, Linux e macOS).
 
 **Novo: monte timbres com o Claude.** Peça "monta o timbre do solo de Comfortably Numb" no Claude Desktop e ele

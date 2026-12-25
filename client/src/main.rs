@@ -23,7 +23,8 @@ USO:
   ampero mcp [PORTA]                   ponte MCP (stdio) do Claude Desktop para a GUI aberta (padrão: 47800)
 
 OPÇÕES:
-  --port NOME   trecho do nome da porta MIDI (padrão: Ampero)
+  --port NOME   trecho do nome da porta MIDI (padrão: Ampero; se não houver, MP80 = Ampero One)
+  --model M     ampero ou one (padrão: detecta pela resposta do aparelho)
   --bank N      banco para show/select (padrão: 1 = User Patches)";
 
 struct Args {
@@ -46,6 +47,13 @@ fn parse_args() -> Result<Args> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--port" => a.port = it.next().context("--port precisa de valor")?,
+            "--model" => {
+                let m = it.next().context("--model precisa de valor")?;
+                ampero::protocol::force_model(
+                    ampero::protocol::Model::parse(&m)
+                        .with_context(|| format!("modelo desconhecido: {m} (use ampero ou one)"))?,
+                );
+            }
             "--bank" => a.bank = it.next().context("--bank precisa de valor")?.parse()?,
             "--json" => a.json = Some(it.next().context("--json precisa de valor")?),
             "-h" | "--help" => a.cmd = "help".into(),

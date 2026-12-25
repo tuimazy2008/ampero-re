@@ -31,6 +31,26 @@ F0 21 25 7F 4D 50 2D 64 | OP | G1 G2 | CMD | ARGS... | DATA(nibbles)... | CK_hi 
 - **Preset em chunks** (rotina `0x58DD50`): concatenar `frame[17 : len-1]` de todos os chunks `0E`;
   o checksum é `sum(buf[0 : n-2]) & 0xFF` comparado com `buf[n-2]<<4 | buf[n-1]`. Validado em 198/198 presets.
 
+## Ampero One
+
+Medido em 2026-12-25 num Ampero One com firmware V3.1 (USB `84ef:001f`, porta MIDI
+"HOTONE MP80 PRODUCT"). O protocolo é o mesmo, com estas diferenças:
+
+- O cabeçalho termina em `4D 50 2D 50` = `"MP-P"` em vez de `"MP-d"`. O One aceita pedidos com
+  qualquer um dos dois, mas sempre responde e notifica com `"MP-P"`. O cliente detecta o modelo
+  pelo cabeçalho da primeira resposta (`Device::detect_model`) e passa a usar o dele; `--model
+  ampero|one` fixa o modelo.
+- Gravar (`12 00 02 06 07 BB PP`): o banco de usuário é `BB = 01`. O banco 0 (fábrica) não aceita
+  gravação, e com `BB = 00` o aparelho gravou no banco 1 mesmo assim.
+- Quick knob (os 3 knobs da tela inicial): `12 00 02 0K 00 BB AH AL PP`, com `K = 02..04` para os
+  knobs 1..3 e `BB` = índice do bloco + 3 (FX1 = `03` … RVB = `0B`). O firmware sempre usa o
+  efeito carregado no bloco e ignora `AH AL`.
+- **Trava ao trocar efeito:** `12 10 SS 00 01 AH AL` faz o One mostrar "Record the error and
+  restart" (`audio.c` linha 2944) quando um quick knob aponta para o bloco `SS`; é preciso
+  desligar e ligar. Sem knob no bloco, a troca funciona; com os knobs movidos antes para outro
+  bloco, também.
+- O Ampero Editor 1.6.0 troca efeitos com `12 20 SS 00 01 AH AL`, que o One ignora.
+
 ## Comandos observados (sincronização inicial)
 
 | Pedido (host) | Resposta (aparelho) | Significado (hipótese) |

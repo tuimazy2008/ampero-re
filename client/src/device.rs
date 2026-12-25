@@ -44,18 +44,31 @@ pub struct Device {
 
 impl Device {
     /// Abre a primeira porta de entrada e de saída cujo nome contém `pattern` (ex.: "Ampero").
+    /// Com o padrão "Ampero", tenta também "MP80" (o Ampero One aparece como
+    /// "HOTONE MP80 PRODUCT"). Depois detecta o modelo (`detect_model`), a não ser que ele
+    /// tenha sido fixado com `protocol::force_model`.
     pub fn open(pattern: &str) -> Result<Device> {
         let mut input = MidiInput::new("ampero-client")?;
         input.ignore(Ignore::None); // precisamos de SysEx
         let output = MidiOutput::new("ampero-client")?;
 
-        let pat = pattern.to_lowercase();
         // as portas virtuais deste próprio cliente ("ampero-client:ampero-in" no ALSA) também
         // contêm "ampero"; um segundo processo não pode confundi-las com o aparelho
-        let is_device_port = |name: String| {
+        let port_matches = |name: &str, pat: &str| {
             let n = name.to_lowercase();
-            n.contains(&pat) && !n.contains("ampero-client")
+            n.contains(pat) && !n.contains("ampero-client")
         };
+        let has_port = |pat: &str| {
+            input
+                .ports()
+                .iter()
+                .any(|port| input.port_name(port).is_ok_and(|n| port_matches(&n, pat)))
+        };
+        let mut pat = pattern.to_lowercase();
+        if pat == "ampero" && !has_port(&pat) && has_port("mp80") {
+            pat = "mp80".into();
+        }
+        let is_device_port = |name: String| port_matches(&name, &pat);
         let in_port = input
             .ports()
             .into_iter()
@@ -80,14 +93,36 @@ impl Device {
             .connect(&out_port, "ampero-out")
             .map_err(|e| anyhow!("abrindo saída MIDI (o editor oficial está aberto?): {e}"))?;
 
-        Ok(Device {
+        let mut dev = Device {
             out: conn_out,
             rx,
             _in: conn_in,
             unsolicited: 0,
             pending: Vec::new(),
             round_trips: 0,
-        })
+        };
+        if !p::model_forced() {
+            dev.detect_model()?;
+        }
+        Ok(dev)
+    }
+
+    /// Descobre o modelo pelo cabeçalho da resposta: o Ampero responde com "MP-d" e o
+    /// Ampero One com "MP-P". O pedido vai com "MP-d", que os dois aceitam. Deixa o modelo da
+    /// resposta em `protocol::set_model`.
+    pub fn detect_model(&mut self) -> Result<p::Model> {
+        p::set_model(p::Model::Ampero);
+        let resp = self.request(
+            &p::frame(p::OP_READ, &[0x00, 0x02, 0x0A, 0x00, 0x00, 0x00]),
+            |r| p::command(r) == Some([0x00, 0x02, 0x12]),
+        )?;
+        let m = if resp.starts_with(&p::HEADER_ONE) {
+            p::Model::One
+        } else {
+            p::Model::Ampero
+        };
+        p::set_model(m);
+        Ok(m)
     }
 
     /// Mensagens que chegaram sem pedido (mudanças feitas no hardware, pedal de expressão…).
