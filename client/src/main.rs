@@ -19,6 +19,13 @@ USO:
   ampero select P29-1                  seleciona preset (CC0 + Program Change)
   ampero set MOD PARAM VALOR           altera parâmetro no buffer de edição (ex.: set AMP 0 20)
   ampero decode-log LOG [--json ARQ]   decodifica presets de um log do proxy winmm (offline)
+  ampero switch MOD on|off             liga/desliga um bloco no buffer de edição
+  ampero volume N                      volume do patch (0-99) no buffer de edição
+  ampero tempo BPM                     tempo do patch (40-250) no buffer de edição
+  ampero save P02-2 [NOME]             grava o buffer de edição no slot (use --bank)
+  ampero algos MOD                     lista algoritmos de um módulo (JSON)
+  ampero params MOD [CODIGO]           parâmetros de um algoritmo (padrão: o atual) (JSON)
+  ampero raw HEX...                    envia mensagens cruas em hexa (uma por argumento)
   ampero monitor [SEGUNDOS]           mostra tudo que o aparelho envia (padrão: 60 s)
   ampero mcp [PORTA]                   ponte MCP (stdio) do Claude Desktop para a GUI aberta (padrão: 47800)
 
@@ -68,6 +75,13 @@ fn preset_index(bank: u8, label: &str) -> Result<(u16, u8)> {
     let slot = parse_label(label)
         .with_context(|| format!("rótulo inválido: {label} (use P01-1 … P33-3)"))?;
     Ok((bank as u16 * 128 + slot as u16, slot))
+}
+
+fn module_index(module: &str) -> Result<usize> {
+    MODULES
+        .iter()
+        .position(|m| m.eq_ignore_ascii_case(module))
+        .with_context(|| format!("módulo inválido: {module} (use {})", MODULES.join(", ")))
 }
 
 fn write_json(path: &Option<String>, value: &impl serde::Serialize) -> Result<()> {
@@ -246,6 +260,100 @@ fn main() -> Result<()> {
                 current.label,
                 block.params.get(param as usize).copied().unwrap_or(0)
             );
+        }
+        "switch" => {
+            let [module, state] = a.pos.as_slice() else {
+                bail!("uso: ampero switch MOD on|off")
+            };
+            let k = module_index(module)?;
+            let on = match state.to_lowercase().as_str() {
+                "on" | "1" => true,
+                "off" | "0" => false,
+                _ => bail!("use on ou off"),
+            };
+            let mut dev = Device::open(&a.port)?;
+            dev.send(&protocol::block_switch(k, on))?;
+            println!("{} {}", MODULES[k], if on { "ON" } else { "off" });
+        }
+        "volume" => {
+            let v: u16 = a.pos.first().context("uso: ampero volume N")?.parse()?;
+            let mut dev = Device::open(&a.port)?;
+            dev.send(&protocol::patch_volume(v))?;
+            println!("volume {}", v.min(protocol::VOLUME_MAX));
+        }
+        "tempo" => {
+            let v: u16 = a.pos.first().context("uso: ampero tempo BPM")?.parse()?;
+            let mut dev = Device::open(&a.port)?;
+            for m in protocol::patch_tempo(v) {
+                dev.send(&m)?;
+            }
+            println!(
+                "tempo {}",
+                v.clamp(protocol::TEMPO_MIN, protocol::TEMPO_MAX)
+            );
+        }
+        "save" => {
+            let label = a.pos.first().context("uso: ampero save P02-2 [NOME]")?;
+            let (_, slot) = preset_index(a.bank, label)?;
+            let mut dev = Device::open(&a.port)?;
+            let name = match a.pos.get(1) {
+                Some(n) => n.clone(),
+                None => dev.read_edit_buffer()?.name,
+            };
+            dev.send(&protocol::save_preset(a.bank, slot))?;
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            dev.send(&protocol::preset_name(a.bank, slot, &name))?;
+            println!("gravado banco {} {} \"{}\"", a.bank, label, name);
+        }
+        "algos" => {
+            let module = a.pos.first().context("uso: ampero algos MOD")?;
+            let k = module_index(module)?;
+            let list: Vec<_> = ampero::params::algorithms_of(MODULES[k])
+                .into_iter()
+                .map(|(c, n)| serde_json::json!({"code": c, "name": n}))
+                .collect();
+            println!("{}", serde_json::to_string(&list)?);
+        }
+        "params" => {
+            let module = a.pos.first().context("uso: ampero params MOD [CODIGO]")?;
+            let k = module_index(module)?;
+            let (code, current) = match a.pos.get(1) {
+                Some(c) => (c.parse::<u16>()?, None),
+                None => {
+                    let mut dev = Device::open(&a.port)?;
+                    let b = dev.read_edit_buffer()?.blocks[k].clone();
+                    (b.algorithm, Some(b.params))
+                }
+            };
+            let meta = ampero::params::algorithm(MODULES[k], code)
+                .with_context(|| format!("código {code} não existe em {}", MODULES[k]))?;
+            let params: Vec<_> = meta.params.iter().map(|p| serde_json::json!({
+                "index": p.index, "name": p.name, "kind": format!("{:?}", p.kind).to_lowercase(),
+                "min": p.min, "max": p.max, "display_min": p.display_min, "display_max": p.display_max,
+                "default": p.default, "options": p.options,
+                "current": current.as_ref().and_then(|c| c.get(p.index)).copied(),
+            })).collect();
+            println!(
+                "{}",
+                serde_json::to_string(
+                    &serde_json::json!({"module": MODULES[k], "code": code, "name": meta.name, "params": params})
+                )?
+            );
+        }
+        "raw" => {
+            // cada argumento é uma mensagem em hexa, ex.: "F0 21 ... F7" ou "F02125...F7"
+            let mut dev = Device::open(&a.port)?;
+            for m in &a.pos {
+                let hex: String = m.chars().filter(|c| !c.is_whitespace()).collect();
+                let bytes = (0..hex.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+                    .collect::<Result<Vec<u8>, _>>()
+                    .context("hex inválido")?;
+                dev.send(&bytes)?;
+                println!("enviado {}", device::hex(&bytes));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
         }
         "monitor" => {
             let secs: u64 = a.pos.first().map(|s| s.parse()).transpose()?.unwrap_or(60);
