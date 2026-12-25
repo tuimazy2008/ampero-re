@@ -50,23 +50,21 @@ impl Device {
         let output = MidiOutput::new("ampero-client")?;
 
         let pat = pattern.to_lowercase();
+        // as portas virtuais deste próprio cliente ("ampero-client:ampero-in" no ALSA) também
+        // contêm "ampero"; um segundo processo não pode confundi-las com o aparelho
+        let is_device_port = |name: String| {
+            let n = name.to_lowercase();
+            n.contains(&pat) && !n.contains("ampero-client")
+        };
         let in_port = input
             .ports()
             .into_iter()
-            .find(|port| {
-                input
-                    .port_name(port)
-                    .is_ok_and(|n| n.to_lowercase().contains(&pat))
-            })
+            .find(|port| input.port_name(port).is_ok_and(is_device_port))
             .ok_or_else(|| anyhow!("nenhuma porta MIDI de entrada contendo \"{pattern}\""))?;
         let out_port = output
             .ports()
             .into_iter()
-            .find(|port| {
-                output
-                    .port_name(port)
-                    .is_ok_and(|n| n.to_lowercase().contains(&pat))
-            })
+            .find(|port| output.port_name(port).is_ok_and(is_device_port))
             .ok_or_else(|| anyhow!("nenhuma porta MIDI de saída contendo \"{pattern}\""))?;
 
         let (tx, rx) = channel();
