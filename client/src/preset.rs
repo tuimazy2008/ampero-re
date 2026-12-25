@@ -126,6 +126,10 @@ impl Preset {
         );
         let u16be = |o: usize| u16::from_be_bytes([raw[o], raw[o + 1]]);
         let code = |o: usize| crate::protocol::join14(raw[o], raw[o + 1]);
+        // o Ampero One guarda valores de parâmetro e o tempo em duas metades de 7 bits
+        // (como na escrita); ex.: Hi Cut 1801 = `0E 09`, que lido como u16 daria 3593
+        let one = crate::protocol::model() == crate::protocol::Model::One;
+        let value = |o: usize| if one { code(o) } else { u16be(o) };
 
         let blocks = MODULES
             .iter()
@@ -139,7 +143,7 @@ impl Preset {
                     algorithm,
                     algorithm_name: algorithm_name(module, algorithm),
                     params: (0..PARAMS_PER_BLOCK)
-                        .map(|p| u16be(o + 3 + 2 * p))
+                        .map(|p| value(o + 3 + 2 * p))
                         .collect(),
                 }
             })
@@ -180,7 +184,7 @@ impl Preset {
             label: slot_label(raw[1]),
             name: String::from_utf8_lossy(&name_bytes).trim_end().to_string(),
             volume: u16be(2),
-            tempo: u16be(TEMPO_AT),
+            tempo: value(TEMPO_AT),
             volume_pre: raw[VOL_POSITION_AT] != 0,
             ctrl_state: raw[CTRL_STATE_AT],
             ctrl_targets: std::array::from_fn(|k| raw[CTRL_TARGETS_AT + k] & 0x0F),
