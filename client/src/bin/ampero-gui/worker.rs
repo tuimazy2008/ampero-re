@@ -260,7 +260,7 @@ fn handle(d: &mut Device, cmd: Cmd, emit: &impl Fn(Evt)) -> anyhow::Result<()> {
             value,
         } => d.send(&p::set_param(block as u8 + 1, alg, param, value))?,
         Cmd::SetAlgorithm { block, alg } => {
-            d.send(&p::set_algorithm(block as u8 + 1, alg))?;
+            d.change_algorithm(block, alg)?; // no Ampero One, contorna a trava dos quick knobs
             thread::sleep(Duration::from_millis(80));
             emit(Evt::Current(d.read_edit_buffer()?)); // parâmetros voltam aos padrões do algoritmo
         }

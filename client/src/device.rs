@@ -125,6 +125,49 @@ impl Device {
         Ok(m)
     }
 
+    /// Troca o algoritmo do bloco `k` (índice de armazenamento, FX1 = 0 … RVB = 8) no buffer de
+    /// edição e devolve os quick knobs (0..=2) que foram reapontados.
+    ///
+    /// Ampero One (firmware V3.1): trocar o efeito de um bloco pela USB trava o aparelho
+    /// (audio.c:2944) se um quick knob aponta para o bloco. Então os knobs vão para outro
+    /// bloco, o efeito muda e eles voltam para o bloco (parâmetro 0, como faz o aparelho).
+    /// Recusa se um pedal de expressão aponta para o bloco (caso não testado).
+    pub fn change_algorithm(&mut self, k: usize, code: u16) -> Result<Vec<u8>> {
+        if p::model() != p::Model::One {
+            self.send(&p::set_algorithm(k as u8 + 1, code))?;
+            return Ok(vec![]);
+        }
+        let module = crate::preset::MODULES[k];
+        let cur = self.read_edit_buffer()?;
+        if cur.exp.iter().any(|e| e.target.module == Some(module)) {
+            bail!(
+                "uma atribuição do pedal de expressão aponta para {module}: trocar o efeito pelo computador não foi testado no Ampero One; troque no aparelho"
+            );
+        }
+        let knobs: Vec<u8> = cur
+            .quick_knobs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.module == Some(module))
+            .map(|(i, _)| i as u8)
+            .collect();
+        let park = if k == 7 { 8 } else { 7 }; // DLY, ou RVB quando o alvo é o DLY
+        let pause = || std::thread::sleep(Duration::from_millis(150));
+        for &q in &knobs {
+            self.send(&p::quick_knob(q, park, 0, 0))?;
+            pause();
+        }
+        self.send(&p::set_algorithm(k as u8 + 1, code))?;
+        if !knobs.is_empty() {
+            std::thread::sleep(Duration::from_millis(500));
+            for &q in &knobs {
+                self.send(&p::quick_knob(q, k, code, 0))?;
+                pause();
+            }
+        }
+        Ok(knobs)
+    }
+
     /// Mensagens que chegaram sem pedido (mudanças feitas no hardware, pedal de expressão…).
     pub fn drain_incoming(&mut self) -> Vec<Vec<u8>> {
         let mut msgs = std::mem::take(&mut self.pending);

@@ -296,39 +296,7 @@ fn main() -> Result<()> {
                 .name
                 .clone();
             let mut dev = Device::open(&a.port)?;
-            let cur = dev.read_edit_buffer()?;
-            // Ampero One (firmware V3.1): trocar o efeito de um bloco pela USB trava o aparelho
-            // (audio.c:2944) se um quick knob aponta para o bloco. Então os knobs vão para outro
-            // bloco, o efeito muda e eles voltam para o bloco (parâmetro 0, como faz o aparelho).
-            let one = protocol::model() == protocol::Model::One;
-            if one && cur.exp.iter().any(|e| e.target.module == Some(MODULES[k])) {
-                bail!(
-                    "uma atribuição do pedal de expressão aponta para {}: trocar o efeito pelo computador não foi testado no Ampero One; troque no aparelho",
-                    MODULES[k]
-                );
-            }
-            let knobs: Vec<u8> = if one {
-                cur.quick_knobs
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, t)| t.module == Some(MODULES[k]))
-                    .map(|(i, _)| i as u8)
-                    .collect()
-            } else {
-                vec![]
-            };
-            let park = if k == 7 { 8 } else { 7 }; // DLY, ou RVB quando o alvo é o DLY
-            let pause = || std::thread::sleep(std::time::Duration::from_millis(150));
-            for &q in &knobs {
-                dev.send(&protocol::quick_knob(q, park, 0, 0))?;
-                pause();
-            }
-            dev.send(&protocol::set_algorithm(k as u8 + 1, code))?;
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            for &q in &knobs {
-                dev.send(&protocol::quick_knob(q, k, code, 0))?;
-                pause();
-            }
+            let knobs = dev.change_algorithm(k, code)?;
             let after = dev.read_edit_buffer()?;
             if after.blocks[k].algorithm != code {
                 bail!(
